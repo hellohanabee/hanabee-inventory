@@ -160,6 +160,9 @@
   .tag.return{ background:#E6ECF2; color:#3F5368; }
   .type-pill[data-ptype="return"].active{ background:var(--rose-deep); border-color:var(--rose-deep); }
   .chart-bar.returned{ background:#7C8DA0; }
+  .bulk-row input.bad, .bulk-row select.bad{ border-color:var(--danger); background:#FBF0EE; }
+  .bulk-total{ white-space:nowrap; color:var(--forest-deep); font-weight:500; }
+  .bulk-n{ color:var(--charcoal-soft); font-size:0.75rem; }
   .purchase-src{ font-size:0.65rem; color:var(--charcoal-soft); margin-top:3px; }
   table.register tr.edited td{ background:#FFFAEB; }
   table.register tr.active-row td{ background:#EAF2E8; }
@@ -343,9 +346,15 @@
 
     <div class="card" style="margin-bottom:18px;">
       <p class="section-label" id="purchaseFormTitle">Add a purchase</p>
-      <div class="entry-type-toggle" id="pTypeToggle" style="margin-bottom:14px;">
-        <button type="button" class="type-pill active" data-ptype="purchase">Purchase</button>
-        <button type="button" class="type-pill" data-ptype="return">Return to vendor</button>
+      <div style="display:flex; gap:14px; flex-wrap:wrap; align-items:center; margin-bottom:14px;">
+        <div class="entry-type-toggle" id="pTypeToggle">
+          <button type="button" class="type-pill active" data-ptype="purchase">Purchase</button>
+          <button type="button" class="type-pill" data-ptype="return">Return to vendor</button>
+        </div>
+        <div class="entry-type-toggle" id="pModeToggle">
+          <button type="button" class="type-pill active" data-pmode="single">One at a time</button>
+          <button type="button" class="type-pill" data-pmode="bulk">Bulk entry</button>
+        </div>
       </div>
       <form id="purchaseForm" autocomplete="off">
         <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(170px, 1fr)); gap:14px;">
@@ -374,6 +383,30 @@
         </div>
         <p class="locked-note" style="margin-top:10px;">Purchases and returns entered here flow into the Daily Register automatically — stock updates once you enter that day's closing count. Returned flowers are not counted as usage or wastage.</p>
       </form>
+      <div id="bulkPanel" style="display:none;">
+        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(200px, 1fr)); gap:14px; margin-bottom:14px; max-width:560px;">
+          <div class="field"><label>Date (for every line)</label><input type="date" id="bDate" /></div>
+          <div class="field"><label id="bVendorLabel">Vendor (optional)</label><input type="text" id="bVendor" list="pVendorList" placeholder="e.g. LR Farms" autocomplete="off" /></div>
+        </div>
+        <div style="overflow-x:auto;">
+          <table class="history" id="bulkTable">
+            <thead><tr>
+              <th>#</th><th>Flower</th><th class="num">Qty</th><th>In</th><th class="num">Stems / bunch</th>
+              <th class="num">Total</th><th class="num" id="bCostHead">Cost ₹</th><th>Note</th><th></th>
+            </tr></thead>
+            <tbody id="bulkBody"></tbody>
+          </table>
+        </div>
+        <div class="btn-row">
+          <button type="button" class="btn btn-outline" id="bAddRowBtn">+ Add row</button>
+          <button type="button" class="btn btn-outline" id="bAdd5Btn">+ 5 rows</button>
+          <button type="button" class="btn btn-primary" id="bSaveBtn">Save all purchases</button>
+          <button type="button" class="btn btn-outline" id="bClearBtn">Clear</button>
+          <span id="bSummary" style="font-size:0.8rem; color:var(--charcoal-soft);"></span>
+          <span id="bulkStatus" style="font-size:0.8rem; font-weight:500;"></span>
+        </div>
+        <p class="locked-note" style="margin-top:10px;">Type a flower, press Enter, type the quantity, press Enter — it drops to the next row. Rows left empty are ignored. Everything is saved together in one go.</p>
+      </div>
     </div>
 
     <div class="card">
@@ -768,6 +801,7 @@ function startListeners(){
   $("registerDate").value = todayISO();
   $("exportTo").value = todayISO();
   $("pDate").value = todayISO();
+  $("bDate").value = todayISO();
   $("pFilterTo").value = todayISO();
   $("pFilterFrom").value = addDays(todayISO(), -6);
   $("exportFrom").value = addDays(todayISO(), -6);
@@ -2059,14 +2093,21 @@ function renderPurchaseOptions(){
   $("pVendorList").innerHTML = vendors.map(v => `<option value="${v.replace(/"/g,'&quot;')}"></option>`).join("");
 }
 let purchaseType = "purchase";   // "purchase" | "return"
+let purchaseMode = "single";     // "single" | "bulk"
 function applyPurchaseTypeUI(){
   const isReturn = purchaseType === "return";
+  const bulk = purchaseMode === "bulk";
   document.querySelectorAll("#pTypeToggle .type-pill").forEach(b => b.classList.toggle("active", b.dataset.ptype === purchaseType));
-  $("purchaseFormTitle").textContent = (editingPurchaseId ? "Edit " : "") + (isReturn ? "return to vendor" : "purchase");
-  if(!editingPurchaseId) $("purchaseFormTitle").textContent = isReturn ? "Return flowers to vendor" : "Add a purchase";
+  document.querySelectorAll("#pModeToggle .type-pill").forEach(b => b.classList.toggle("active", b.dataset.pmode === purchaseMode));
+  if(editingPurchaseId) $("purchaseFormTitle").textContent = isReturn ? "Edit return" : "Edit purchase";
+  else if(bulk) $("purchaseFormTitle").textContent = isReturn ? "Bulk return to vendor" : "Bulk purchase";
+  else $("purchaseFormTitle").textContent = isReturn ? "Return flowers to vendor" : "Add a purchase";
   $("pSubmitBtn").textContent = editingPurchaseId ? (isReturn ? "Update return" : "Update purchase") : (isReturn ? "Record return" : "Add purchase");
   $("pVendorLabel").textContent = isReturn ? "Returned to (optional)" : "Vendor (optional)";
   $("pCostLabel").textContent = isReturn ? "Credit received ₹ (optional)" : "Total cost ₹ (optional)";
+  $("bVendorLabel").textContent = isReturn ? "Returned to (optional)" : "Vendor (optional)";
+  $("bCostHead").textContent = isReturn ? "Credit ₹" : "Cost ₹";
+  $("bSaveBtn").textContent = isReturn ? "Save all returns" : "Save all purchases";
 }
 document.querySelectorAll("#pTypeToggle .type-pill").forEach(btn => {
   btn.addEventListener("click", () => {
@@ -2135,7 +2176,7 @@ function resetPurchaseForm(keepDateAndVendor){
   applyPurchaseTypeUI();
   $("pCancelEditBtn").style.display = "none";
   $("pFlower").value = ""; $("pQty").value = ""; $("pSpb").value = ""; $("pCost").value = ""; $("pNote").value = "";
-  if(!keepDateAndVendor){ $("pDate").value = todayISO(); $("pVendor").value = ""; }
+  if(!keepDateAndVendor){ $("pDate").value = todayISO(); $("pVendor").value = ""; $("bDate").value = $("pDate").value; $("bVendor").value = ""; }
   $("pUnit").value = "bunches"; $("pUnit").disabled = false;
   lastResolvedFlowerId = null;
   updatePurchaseForm(false);
@@ -2201,6 +2242,7 @@ $("purchaseForm").addEventListener("submit", (e) => {
 function startEditPurchase(id){
   const p = purchases.find(x => x.id === id);
   if(!p) return;
+  setPurchaseMode("single");
   editingPurchaseId = id;
   purchaseType = p.type === "return" ? "return" : "purchase";
   applyPurchaseTypeUI();
@@ -2286,6 +2328,232 @@ $("pExportBtn").addEventListener("click", () => {
   rows.forEach(p => out.push([fmtDate(p.date), p.type === "return" ? "Return" : "Purchase", p.materialName || "", p.enteredQty, p.enteredUnit || "", p.stemsPerBunch || "", p.baseQty, p.baseUnit || "", p.vendor || "", p.cost ?? "", p.note || "", p.createdBy || ""]));
   downloadCsv(`hanabee-purchases-${todayISO()}.csv`, out);
   showToast("Purchases exported.");
+});
+
+/* ---------- BULK ENTRY ---------- */
+const BULK_START_ROWS = 8;
+function bulkRowHTML(){
+  return `<tr class="bulk-row">
+    <td class="bulk-n"></td>
+    <td><input type="text" data-b="flower" list="pFlowerList" placeholder="Flower…" autocomplete="off" style="min-width:190px;" /></td>
+    <td class="num"><input type="number" data-b="qty" min="1" step="1" style="width:80px; text-align:right;" /></td>
+    <td><select data-b="unit"><option value="bunches">Bunches</option><option value="stems">Stems</option></select></td>
+    <td class="num"><input type="number" data-b="spb" min="1" step="1" style="width:80px; text-align:right;" /></td>
+    <td class="num bulk-total">—</td>
+    <td class="num"><input type="number" data-b="cost" min="0" step="1" style="width:90px; text-align:right;" /></td>
+    <td><input type="text" data-b="note" style="min-width:120px;" /></td>
+    <td><button type="button" class="btn-danger-text" data-b-del title="Remove this row">✕</button></td>
+  </tr>`;
+}
+function bulkField(tr, name){ return tr.querySelector(`[data-b="${name}"]`); }
+function bulkRows(){ return Array.from($("bulkBody").querySelectorAll("tr.bulk-row")); }
+function renumberBulk(){ bulkRows().forEach((tr,i) => { tr.querySelector(".bulk-n").textContent = i + 1; }); }
+function addBulkRows(n){
+  for(let i = 0; i < n; i++) $("bulkBody").insertAdjacentHTML("beforeend", bulkRowHTML());
+  renumberBulk();
+}
+function resetBulkRows(){ $("bulkBody").innerHTML = ""; addBulkRows(BULK_START_ROWS); updateBulkSummary(); }
+
+// Keeps a row's unit / stems-per-bunch / total in step with the flower chosen.
+function updateBulkRow(tr){
+  const m = resolveMaterialByName(bulkField(tr,"flower").value);
+  const unitSel = bulkField(tr,"unit"), spbIn = bulkField(tr,"spb");
+  const qty = Math.round(Number(bulkField(tr,"qty").value || 0));
+  const totalEl = tr.querySelector(".bulk-total");
+  if(!m){
+    tr.dataset.mid = "";
+    unitSel.disabled = false;
+    spbIn.disabled = unitSel.value !== "bunches";
+    totalEl.textContent = "—";
+    return;
+  }
+  if(tr.dataset.mid !== m.id){            // flower just changed → pre-fill its usual bunch size
+    tr.dataset.mid = m.id;
+    spbIn.value = m.stemsPerBunch || "";
+    unitSel.value = m.unit === "bunches" ? "bunches" : (m.stemsPerBunch ? "bunches" : "stems");
+  }
+  if(m.unit === "bunches"){               // counted in bunches itself — nothing to convert
+    unitSel.value = "bunches"; unitSel.disabled = true;
+    spbIn.disabled = true; spbIn.value = "";
+    totalEl.textContent = qty ? `${fmtNum(qty)} bunches` : "—";
+    return;
+  }
+  unitSel.disabled = false;
+  const inBunches = unitSel.value === "bunches";
+  spbIn.disabled = !inBunches;
+  const spb = Math.round(Number(spbIn.value || 0));
+  if(inBunches) totalEl.textContent = qty && spb ? `${fmtNum(qty * spb)} stems` : (qty ? "need stems/bunch" : "—");
+  else totalEl.textContent = qty ? `${fmtNum(qty)} stems` : "—";
+}
+
+// Reads one row: {empty} | {error, bad:[inputs]} | {data, rememberSpb}
+function readBulkRow(tr){
+  const flowerIn = bulkField(tr,"flower"), qtyIn = bulkField(tr,"qty"), unitSel = bulkField(tr,"unit");
+  const spbIn = bulkField(tr,"spb"), costIn = bulkField(tr,"cost"), noteIn = bulkField(tr,"note");
+  if(![flowerIn.value.trim(), qtyIn.value, costIn.value, noteIn.value.trim()].some(Boolean)) return { empty:true };
+  const bad = [];
+  const m = resolveMaterialByName(flowerIn.value);
+  if(!m) bad.push(flowerIn);
+  const qty = Math.round(Number(qtyIn.value || 0));
+  if(!(qty > 0)) bad.push(qtyIn);
+  let unit = unitSel.value, spb = Math.round(Number(spbIn.value || 0)), baseQty = 0;
+  if(m){
+    if(m.unit === "bunches"){ unit = "bunches"; spb = 0; baseQty = qty; }
+    else if(unit === "bunches"){ if(!(spb > 0)) bad.push(spbIn); baseQty = qty * spb; }
+    else { spb = 0; baseQty = qty; }
+  }
+  if(bad.length) return { error:true, bad };
+  return {
+    data: { materialId:m.id, materialName:m.name, enteredQty:qty, enteredUnit:unit, stemsPerBunch:spb, baseQty,
+            baseUnit:m.unit || "stems", cost: costIn.value === "" ? null : Math.round(Number(costIn.value)), note: noteIn.value.trim() },
+    rememberSpb: (m.unit === "stems" && unit === "bunches" && spb > 0 && spb !== Number(m.stemsPerBunch || 0)) ? spb : 0
+  };
+}
+function updateBulkSummary(){
+  let lines = 0, incomplete = 0, stems = 0, bunchTracked = 0;
+  bulkRows().forEach(tr => {
+    const r = readBulkRow(tr);
+    if(r.empty) return;
+    if(r.error){ incomplete++; return; }
+    lines++;
+    if(r.data.baseUnit === "bunches") bunchTracked += r.data.baseQty; else stems += r.data.baseQty;
+  });
+  $("bSummary").textContent = lines || incomplete
+    ? `${lines} line${lines === 1 ? "" : "s"} ready` + (stems ? ` · ${fmtNum(stems)} stems` : "") + (bunchTracked ? ` · ${fmtNum(bunchTracked)} bunches` : "") + (incomplete ? ` · ${incomplete} incomplete` : "")
+    : "";
+}
+function bulkHasData(){ return bulkRows().some(tr => !readBulkRow(tr).empty); }
+
+function setPurchaseMode(mode){
+  purchaseMode = mode;
+  $("purchaseForm").style.display = mode === "single" ? "" : "none";
+  $("bulkPanel").style.display = mode === "bulk" ? "" : "none";
+  applyPurchaseTypeUI();
+  if(mode === "bulk"){
+    if(bulkRows().length === 0) resetBulkRows();
+    $("bDate").value = $("pDate").value || todayISO();
+    $("bVendor").value = $("pVendor").value;
+    const first = bulkRows()[0]; if(first) bulkField(first,"flower").focus();
+  }else{
+    $("pDate").value = $("bDate").value || $("pDate").value;
+    $("pVendor").value = $("bVendor").value;
+  }
+}
+document.querySelectorAll("#pModeToggle .type-pill").forEach(btn => {
+  btn.addEventListener("click", () => {
+    if(editingPurchaseId) return;          // finish or cancel the edit first
+    setPurchaseMode(btn.dataset.pmode);
+  });
+});
+$("bDate").addEventListener("change", () => { $("pDate").value = $("bDate").value; });
+$("pDate").addEventListener("change", () => { $("bDate").value = $("pDate").value; });
+
+$("bulkBody").addEventListener("input", (e) => {
+  const tr = e.target.closest("tr.bulk-row"); if(!tr) return;
+  e.target.classList.remove("bad");
+  updateBulkRow(tr); updateBulkSummary();
+});
+$("bulkBody").addEventListener("change", (e) => {
+  const tr = e.target.closest("tr.bulk-row"); if(!tr) return;
+  e.target.classList.remove("bad");
+  updateBulkRow(tr); updateBulkSummary();
+});
+$("bulkBody").addEventListener("click", (e) => {
+  const del = e.target.closest("[data-b-del]"); if(!del) return;
+  del.closest("tr").remove();
+  if(bulkRows().length === 0) addBulkRows(1);
+  renumberBulk(); updateBulkSummary();
+});
+// Enter: flower → quantity → (stems/bunch if still needed) → next row's flower
+$("bulkBody").addEventListener("keydown", (e) => {
+  if(e.key !== "Enter") return;
+  const t = e.target, tr = t.closest("tr.bulk-row");
+  if(!tr || t.tagName === "SELECT") return;
+  const name = t.dataset.b;
+  let target = null;
+  if(name === "flower"){
+    if(!resolveMaterialByName(t.value)) return;   // let the browser finish picking from its suggestion list
+    e.preventDefault();
+    target = bulkField(tr,"qty");
+  }else{
+    e.preventDefault();
+    if(name === "qty"){
+      const spb = bulkField(tr,"spb");
+      if(tr.dataset.mid && !spb.disabled && !spb.value) target = spb;   // only when a flower is chosen and its bunch size is still missing
+    }
+    if(!target){
+      let next = tr.nextElementSibling;
+      if(!next){ addBulkRows(1); next = tr.nextElementSibling; }
+      target = bulkField(next,"flower");
+    }
+  }
+  if(target){ target.focus(); if(target.select) target.select(); }
+});
+$("bAddRowBtn").addEventListener("click", () => addBulkRows(1));
+$("bAdd5Btn").addEventListener("click", () => addBulkRows(5));
+$("bClearBtn").addEventListener("click", () => {
+  if(bulkHasData() && !confirm("Clear everything you've typed in the bulk grid?")) return;
+  resetBulkRows();
+  $("bulkStatus").textContent = "";
+});
+window.addEventListener("beforeunload", (e) => {
+  if(purchaseMode === "bulk" && bulkHasData()){ e.preventDefault(); e.returnValue = ""; }
+});
+
+$("bSaveBtn").addEventListener("click", async () => {
+  const date = $("bDate").value;
+  if(!date){ showToast("Pick a date first.", true); return; }
+  const vendor = $("bVendor").value.trim();
+  const docs = [];
+  let problems = 0, firstBad = null;
+  bulkRows().forEach(tr => {
+    tr.querySelectorAll(".bad").forEach(el => el.classList.remove("bad"));
+    const r = readBulkRow(tr);
+    if(r.empty) return;
+    if(r.error){ problems++; r.bad.forEach(el => { el.classList.add("bad"); if(!firstBad) firstBad = el; }); return; }
+    docs.push(r);
+  });
+  if(problems){
+    showToast(`${problems} line${problems > 1 ? "s need" : " needs"} fixing — highlighted in red.`, true);
+    if(firstBad) firstBad.focus();
+    return;
+  }
+  if(docs.length === 0){ showToast("Nothing to save — fill in at least one line.", true); return; }
+  if(docs.length > 400){ showToast("Please save in batches of 400 lines or fewer.", true); return; }
+
+  const now = Date.now();
+  const batch = writeBatch(db);
+  const bunchSizes = {};
+  docs.forEach((r, i) => {
+    batch.set(doc(collection(db, PURCHASES_COL)), {
+      ...r.data, type: purchaseType, date, vendor,
+      createdBy: currentUser ? currentUser.email : "", createdAtMs: now + i
+    });
+    if(r.rememberSpb) bunchSizes[r.data.materialId] = r.rememberSpb;
+  });
+  Object.entries(bunchSizes).forEach(([id, spb]) => batch.update(doc(db, MATERIALS_COL, id), { stemsPerBunch: spb }));
+
+  const label = purchaseType === "return" ? "return" : "purchase";
+  pendingSaves++;
+  $("bSaveBtn").disabled = true;
+  $("bulkStatus").style.color = "var(--gold)";
+  $("bulkStatus").textContent = `⏳ Saving ${docs.length} ${label}${docs.length > 1 ? "s" : ""}… please don't close this page`;
+  try{
+    await batch.commit();                    // one round-trip, all-or-nothing
+    $("bulkStatus").style.color = "var(--forest)";
+    $("bulkStatus").textContent = `✓ Saved ${docs.length} ${label}${docs.length > 1 ? "s" : ""} to cloud`;
+    showToast(`Saved ${docs.length} ${label}${docs.length > 1 ? "s" : ""} ✓`);
+    resetBulkRows();                         // date and vendor stay for the next delivery
+    setTimeout(() => { if($("bulkStatus").textContent.startsWith("✓")) $("bulkStatus").textContent = ""; }, 6000);
+  }catch(err){
+    console.error("Bulk save failed:", err);
+    $("bulkStatus").style.color = "var(--danger)";
+    $("bulkStatus").textContent = `⚠ NOT saved (${err.code || err.message}) — your lines are still here. Press Save again.`;
+    showToast("Bulk save FAILED — see the red message.", true);
+  }finally{
+    pendingSaves--;
+    $("bSaveBtn").disabled = false;
+  }
 });
 
 /* ---------- INIT ---------- */
